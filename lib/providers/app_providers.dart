@@ -83,9 +83,11 @@ class CaseLibraryState {
     this.goodLawFilter,
     this.totalCachedCount = 0,
     this.availableYears = const [],
+    this.searchEngineLabel = 'FTS5',
     this.isLoading = true,
     this.isSyncing = false,
     this.statusMessage,
+    this.errorMessage,
   });
 
   final List<CaseSearchResult> results;
@@ -96,9 +98,11 @@ class CaseLibraryState {
   final GoodLawStatus? goodLawFilter;
   final int totalCachedCount;
   final List<int> availableYears;
+  final String searchEngineLabel;
   final bool isLoading;
   final bool isSyncing;
   final String? statusMessage;
+  final String? errorMessage;
 
   bool get hasActiveFilters =>
       selectedSubject != LegalSubjects.all ||
@@ -115,9 +119,11 @@ class CaseLibraryState {
     GoodLawStatus? Function()? goodLawFilter,
     int? totalCachedCount,
     List<int>? availableYears,
+    String? searchEngineLabel,
     bool? isLoading,
     bool? isSyncing,
     String? Function()? statusMessage,
+    String? Function()? errorMessage,
   }) {
     return CaseLibraryState(
       results: results ?? this.results,
@@ -129,15 +135,18 @@ class CaseLibraryState {
           goodLawFilter != null ? goodLawFilter() : this.goodLawFilter,
       totalCachedCount: totalCachedCount ?? this.totalCachedCount,
       availableYears: availableYears ?? this.availableYears,
+      searchEngineLabel: searchEngineLabel ?? this.searchEngineLabel,
       isLoading: isLoading ?? this.isLoading,
       isSyncing: isSyncing ?? this.isSyncing,
       statusMessage:
           statusMessage != null ? statusMessage() : this.statusMessage,
+      errorMessage:
+          errorMessage != null ? errorMessage() : this.errorMessage,
     );
   }
 }
 
-// Coordinating SQLite FTS5 hybrid search, initial landmark seeding, remote syncing, and cached digests.
+// Coordinating SQLite FTS5/FTS4 hybrid search, initial landmark seeding, remote syncing, and cached digests with resilient error recovery.
 class CaseLibraryNotifier extends Notifier<CaseLibraryState> {
   @override
   CaseLibraryState build() {
@@ -146,42 +155,58 @@ class CaseLibraryNotifier extends Notifier<CaseLibraryState> {
   }
 
   Future<void> _initializeLibrary() async {
-    final searchService = ref.read(hybridSearchServiceProvider);
-    final dataService = ref.read(scDataServiceProvider);
-    final settingsService = ref.read(settingsServiceProvider);
+    try {
+      final searchService = ref.read(hybridSearchServiceProvider);
+      final dataService = ref.read(scDataServiceProvider);
+      final settingsService = ref.read(settingsServiceProvider);
 
-    final count = await searchService.getCaseCount();
-    final settings = await settingsService.loadSettings();
+      final count = await searchService.getCaseCount();
+      final settings = await settingsService.loadSettings();
 
-    // Auto-seeding landmark Philippine Supreme Court decisions on first boot so offline study works immediately.
-    if (count == 0 && !settings.initialSeedDone) {
-      await searchService.upsertCases(dataService.getLandmarkFallbackCases());
-      await settingsService.markSeeded(true);
+      // Auto-seeding landmark Philippine Supreme Court decisions on first boot so offline study works immediately.
+      if (count == 0 && !settings.initialSeedDone) {
+        await searchService.upsertCases(dataService.getLandmarkFallbackCases());
+        await settingsService.markSeeded(true);
+      }
+
+      await refreshResults();
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: () => 'Failed to initialize offline jurisprudence index: $e',
+      );
     }
-
-    await refreshResults();
   }
 
   Future<void> refreshResults() async {
-    state = state.copyWith(isLoading: true);
-    final searchService = ref.read(hybridSearchServiceProvider);
+    state = state.copyWith(isLoading: true, errorMessage: () => null);
+    try {
+      final searchService = ref.read(hybridSearchServiceProvider);
 
-    final results = await searchService.searchCases(
-      query: state.query,
-      subject: state.selectedSubject,
-      minYear: state.minYear,
-      maxYear: state.maxYear,
-      goodLawStatus: state.goodLawFilter,
-    );
-    final total = await searchService.getCaseCount();
-    final years = await searchService.getAvailableYears();
+      final results = await searchService.searchCases(
+        query: state.query,
+        subject: state.selectedSubject,
+        minYear: state.minYear,
+        maxYear: state.maxYear,
+        goodLawStatus: state.goodLawFilter,
+      );
+      final total = await searchService.getCaseCount();
+      final years = await searchService.getAvailableYears();
 
-    state = state.copyWith(
-      results: results,
-      totalCachedCount: total,
-      availableYears: years,
-      isLoading: false,
-    );
+      state = state.copyWith(
+        results: results,
+        totalCachedCount: total,
+        availableYears: years,
+        searchEngineLabel: searchService.activeEngine.label,
+        isLoading: false,
+        errorMessage: () => null,
+      );
+    } catch (e) {
+      state = state.copyWith(
+        isLoading: false,
+        errorMessage: () => 'Search failed: $e',
+      );
+    }
   }
 
   Future<void> setQuery(String query) async {
@@ -257,19 +282,28 @@ class CaseLibraryNotifier extends Notifier<CaseLibraryState> {
   /// Restores the full landmark Philippine Supreme Court dataset into SQLite.
   Future<int> syncLandmarkPack() async {
     state = state.copyWith(isSyncing: true);
-    final dataService = ref.read(scDataServiceProvider);
-    final searchService = ref.read(hybridSearchServiceProvider);
+    try {
+      final dataService = ref.read(scDataServiceProvider);
+      final searchService = ref.read(hybridSearchServiceProvider);
 
-    final seeded = await searchService.upsertCases(
-      dataService.getLandmarkFallbackCases(),
-    );
-    await ref.read(settingsProvider.notifier).markSeeded(true);
-    await refreshResults();
-    state = state.copyWith(
-      isSyncing: false,
-      statusMessage: () => 'Synced $seeded landmark Philippine Supreme Court decisions.',
-    );
-    return seeded;
+      final seeded = await searchService.upsertCases(
+        dataService.getLandmarkFallbackCases(),
+      );
+      await ref.read(settingsProvider.notifier).markSeeded(true);
+      await refreshResults();
+      state = state.copyWith(
+        isSyncing: false,
+        statusMessage: () =>
+            'Synced $seeded landmark Philippine Supreme Court decisions.',
+      );
+      return seeded;
+    } catch (e) {
+      state = state.copyWith(
+        isSyncing: false,
+        errorMessage: () => 'Failed to seed landmark cases: $e',
+      );
+      return 0;
+    }
   }
 
   Future<void> saveCaseDigest(int caseId, String digestMarkdown) async {

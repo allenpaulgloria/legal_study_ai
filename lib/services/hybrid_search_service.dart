@@ -6,19 +6,37 @@ import 'package:sqflite/sqflite.dart';
 
 import '../models/legal_case.dart';
 
-// Combining SQLite FTS5 exact citation search with local conceptual vector similarity for offline legal study.
+/// Full-text search backend selected automatically for the host SQLite build.
+enum FtsEngine {
+  fts5('FTS5'),
+  fts4('FTS4'),
+  fallback('Hybrid Local');
+
+  const FtsEngine(this.label);
+  final String label;
+}
+
+// Combining SQLite full-text search (FTS5 with automatic Android FTS4 fallback) and local conceptual vector similarity for offline legal study.
 class HybridSearchService {
   HybridSearchService({
     this._dbFactory,
     this._customDbPath,
+    this.preferredEngine,
   });
 
   static const String _dbName = 'legal_study_ai.db';
-  static const int _dbVersion = 1;
+  static const int _dbVersion = 2;
 
   final DatabaseFactory? _dbFactory;
   final String? _customDbPath;
+
+  /// Optional override used by unit tests to verify FTS5, FTS4, and fallback code paths.
+  final FtsEngine? preferredEngine;
+
   Database? _database;
+  FtsEngine _activeEngine = FtsEngine.fts5;
+
+  FtsEngine get activeEngine => _activeEngine;
 
   // Mapping Philippine legal doctrines, statutes, and Latin maxims to shared concept buckets for offline semantic matching.
   static const Map<String, List<String>> _legalConceptClusters = {
@@ -264,15 +282,18 @@ class HybridSearchService {
       path,
       options: OpenDatabaseOptions(
         version: _dbVersion,
+        singleInstance: _customDbPath != inMemoryDatabasePath,
         onCreate: _onCreate,
+        onUpgrade: _onUpgrade,
+        onOpen: _detectExistingFtsEngine,
       ),
     );
   }
 
-  // Indexing G.R. numbers, titles, doctrines, digests, and full text into SQLite FTS5 with sync triggers.
+  // Creating the core cases table and negotiating the best available SQLite FTS module (FTS5 first, then Android-native FTS4).
   Future<void> _onCreate(Database db, int version) async {
     await db.execute('''
-      CREATE TABLE cases (
+      CREATE TABLE IF NOT EXISTS cases (
         id INTEGER PRIMARY KEY AUTOINCREMENT,
         title TEXT NOT NULL,
         gr_number TEXT NOT NULL UNIQUE,
@@ -292,47 +313,171 @@ class HybridSearchService {
     ''');
 
     await db.execute(
-      'CREATE INDEX idx_cases_normalized_gr ON cases(normalized_gr)',
+      'CREATE INDEX IF NOT EXISTS idx_cases_normalized_gr ON cases(normalized_gr)',
     );
-    await db.execute('CREATE INDEX idx_cases_subject_year ON cases(subject, year)');
+    await db.execute(
+      'CREATE INDEX IF NOT EXISTS idx_cases_subject_year ON cases(subject, year)',
+    );
 
-    await db.execute('''
-      CREATE VIRTUAL TABLE cases_fts USING fts5(
-        gr_number,
-        title,
-        ponente,
-        subject,
-        full_text,
-        digest_summary,
-        doctrines,
-        content='cases',
-        content_rowid='id',
-        tokenize='porter unicode61'
-      )
-    ''');
+    await _setupFtsIndex(db);
+  }
 
-    await db.execute('''
-      CREATE TRIGGER cases_ai AFTER INSERT ON cases BEGIN
-        INSERT INTO cases_fts(rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
-        VALUES (new.id, new.gr_number, new.title, new.ponente, new.subject, new.full_text, new.digest_summary, new.doctrines);
-      END;
-    ''');
+  Future<void> _onUpgrade(Database db, int oldVersion, int newVersion) async {
+    if (oldVersion < 2) {
+      await _dropFtsArtifacts(db);
+      await _setupFtsIndex(db);
+    }
+  }
 
-    await db.execute('''
-      CREATE TRIGGER cases_ad AFTER DELETE ON cases BEGIN
-        INSERT INTO cases_fts(cases_fts, rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
-        VALUES('delete', old.id, old.gr_number, old.title, old.ponente, old.subject, old.full_text, old.digest_summary, old.doctrines);
-      END;
-    ''');
+  Future<void> _dropFtsArtifacts(Database db) async {
+    for (final stmt in const [
+      'DROP TRIGGER IF EXISTS cases_ai',
+      'DROP TRIGGER IF EXISTS cases_ad',
+      'DROP TRIGGER IF EXISTS cases_au',
+      'DROP TABLE IF EXISTS cases_fts',
+    ]) {
+      try {
+        await db.execute(stmt);
+      } catch (_) {}
+    }
+  }
 
-    await db.execute('''
-      CREATE TRIGGER cases_au AFTER UPDATE ON cases BEGIN
-        INSERT INTO cases_fts(cases_fts, rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
-        VALUES('delete', old.id, old.gr_number, old.title, old.ponente, old.subject, old.full_text, old.digest_summary, old.doctrines);
-        INSERT INTO cases_fts(rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
-        VALUES (new.id, new.gr_number, new.title, new.ponente, new.subject, new.full_text, new.digest_summary, new.doctrines);
-      END;
-    ''');
+  Future<void> _setupFtsIndex(Database db) async {
+    final desired = preferredEngine;
+
+    if (desired == null || desired == FtsEngine.fts5) {
+      if (await _tryCreateFts5(db)) {
+        _activeEngine = FtsEngine.fts5;
+        return;
+      }
+    }
+
+    if (desired == null || desired == FtsEngine.fts4 || desired == FtsEngine.fts5) {
+      if (await _tryCreateFts4(db)) {
+        _activeEngine = FtsEngine.fts4;
+        return;
+      }
+    }
+
+    _activeEngine = FtsEngine.fallback;
+  }
+
+  Future<bool> _tryCreateFts5(Database db) async {
+    try {
+      await db.execute('''
+        CREATE VIRTUAL TABLE cases_fts USING fts5(
+          gr_number,
+          title,
+          ponente,
+          subject,
+          full_text,
+          digest_summary,
+          doctrines,
+          content='cases',
+          content_rowid='id',
+          tokenize='porter unicode61'
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TRIGGER cases_ai AFTER INSERT ON cases BEGIN
+          INSERT INTO cases_fts(rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+          VALUES (new.id, new.gr_number, new.title, new.ponente, new.subject, new.full_text, new.digest_summary, new.doctrines);
+        END;
+      ''');
+
+      await db.execute('''
+        CREATE TRIGGER cases_ad AFTER DELETE ON cases BEGIN
+          INSERT INTO cases_fts(cases_fts, rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+          VALUES('delete', old.id, old.gr_number, old.title, old.ponente, old.subject, old.full_text, old.digest_summary, old.doctrines);
+        END;
+      ''');
+
+      await db.execute('''
+        CREATE TRIGGER cases_au AFTER UPDATE ON cases BEGIN
+          INSERT INTO cases_fts(cases_fts, rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+          VALUES('delete', old.id, old.gr_number, old.title, old.ponente, old.subject, old.full_text, old.digest_summary, old.doctrines);
+          INSERT INTO cases_fts(rowid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+          VALUES (new.id, new.gr_number, new.title, new.ponente, new.subject, new.full_text, new.digest_summary, new.doctrines);
+        END;
+      ''');
+
+      await db.execute("INSERT INTO cases_fts(cases_fts) VALUES('rebuild')");
+      return true;
+    } catch (_) {
+      await _dropFtsArtifacts(db);
+      return false;
+    }
+  }
+
+  // Falling back cleanly to Android's native FTS4 module with Porter stemming when system libsqlite lacks FTS5.
+  Future<bool> _tryCreateFts4(Database db) async {
+    try {
+      await db.execute('''
+        CREATE VIRTUAL TABLE cases_fts USING fts4(
+          gr_number,
+          title,
+          ponente,
+          subject,
+          full_text,
+          digest_summary,
+          doctrines,
+          tokenize=porter
+        )
+      ''');
+
+      await db.execute('''
+        CREATE TRIGGER cases_ai AFTER INSERT ON cases BEGIN
+          INSERT INTO cases_fts(docid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+          VALUES (new.id, new.gr_number, new.title, new.ponente, new.subject, new.full_text, new.digest_summary, new.doctrines);
+        END;
+      ''');
+
+      await db.execute('''
+        CREATE TRIGGER cases_ad AFTER DELETE ON cases BEGIN
+          DELETE FROM cases_fts WHERE docid = old.id;
+        END;
+      ''');
+
+      await db.execute('''
+        CREATE TRIGGER cases_au AFTER UPDATE ON cases BEGIN
+          DELETE FROM cases_fts WHERE docid = old.id;
+          INSERT INTO cases_fts(docid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+          VALUES (new.id, new.gr_number, new.title, new.ponente, new.subject, new.full_text, new.digest_summary, new.doctrines);
+        END;
+      ''');
+
+      await db.execute('''
+        INSERT INTO cases_fts(docid, gr_number, title, ponente, subject, full_text, digest_summary, doctrines)
+        SELECT id, gr_number, title, ponente, subject, full_text, digest_summary, doctrines FROM cases
+      ''');
+      return true;
+    } catch (_) {
+      await _dropFtsArtifacts(db);
+      return false;
+    }
+  }
+
+  Future<void> _detectExistingFtsEngine(Database db) async {
+    try {
+      final rows = await db.rawQuery(
+        "SELECT sql FROM sqlite_master WHERE type = 'table' AND name = 'cases_fts'",
+      );
+      if (rows.isEmpty) {
+        _activeEngine = FtsEngine.fallback;
+        return;
+      }
+      final createSql = ((rows.first['sql'] as String?) ?? '').toLowerCase();
+      if (createSql.contains('using fts5')) {
+        _activeEngine = FtsEngine.fts5;
+      } else if (createSql.contains('using fts4')) {
+        _activeEngine = FtsEngine.fts4;
+      } else {
+        _activeEngine = FtsEngine.fallback;
+      }
+    } catch (_) {
+      _activeEngine = FtsEngine.fallback;
+    }
   }
 
   /// Inserts or updates a decision while recomputing its local semantic concept vector.
@@ -386,7 +531,7 @@ class HybridSearchService {
     return count;
   }
 
-  /// Persists an AI-generated digest directly into the case row so FTS5 and vector search index it immediately.
+  /// Persists an AI-generated digest directly into the case row so FTS and vector search index it immediately.
   Future<void> updateCaseDigest(int caseId, String digestMarkdown) async {
     final db = await database;
     final current = await getCaseById(caseId);
@@ -423,7 +568,8 @@ class HybridSearchService {
 
   Future<LegalCase?> getCaseByGrNumber(String grNumber) async {
     final db = await database;
-    final normalized = grNumber.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
+    final normalized =
+        grNumber.toLowerCase().replaceAll(RegExp(r'[^a-z0-9]'), '');
     final rows = await db.query(
       'cases',
       where: 'normalized_gr = ? OR gr_number = ?',
@@ -465,7 +611,7 @@ class HybridSearchService {
     }
   }
 
-  /// Runs hybrid search blending exact G.R. citation boosts, SQLite FTS5 BM25 ranking, and local vector cosine similarity.
+  /// Runs hybrid search blending exact G.R. citation boosts, SQLite FTS5/FTS4 ranking, and local vector cosine similarity.
   Future<List<CaseSearchResult>> searchCases({
     String query = '',
     String? subject,
@@ -515,44 +661,74 @@ class HybridSearchService {
           .toList();
     }
 
-    // Querying SQLite FTS5 first for exact G.R. numbers, statutes, Latin maxims, and keyword hits with BM25 weighting.
-    final ftsQuery = buildFtsQuery(trimmedQuery);
     final ftsRanks = <int, double>{};
     final ftsSnippets = <int, String>{};
 
-    if (ftsQuery.isNotEmpty) {
-      final ftsFilter = whereClauses.isEmpty
-          ? 'WHERE cases_fts MATCH ?'
-          : 'WHERE cases_fts MATCH ? AND ${whereClauses.join(' AND ')}';
+    // Querying SQLite FTS5 or FTS4 for exact G.R. numbers, statutes, Latin maxims, and Porter-stemmed terms.
+    if (_activeEngine != FtsEngine.fallback) {
+      final ftsQuery = buildFtsQuery(
+        trimmedQuery,
+        useFts4Syntax: _activeEngine == FtsEngine.fts4,
+      );
+      if (ftsQuery.isNotEmpty) {
+        final ftsFilter = whereClauses.isEmpty
+            ? 'WHERE cases_fts MATCH ?'
+            : 'WHERE cases_fts MATCH ? AND ${whereClauses.join(' AND ')}';
 
-      try {
-        final ftsRows = await db.rawQuery(
-          '''
-          SELECT c.id,
-                 bm25(cases_fts, 12.0, 7.0, 2.0, 3.0, 1.0, 2.5, 6.0) AS rank_score,
-                 snippet(cases_fts, 4, '«', '»', '…', 22) AS hit_snippet
-          FROM cases_fts
-          JOIN cases c ON c.id = cases_fts.rowid
-          $ftsFilter
-          ORDER BY rank_score ASC
-          LIMIT 60
-          ''',
-          [ftsQuery, ...whereArgs],
-        );
+        try {
+          if (_activeEngine == FtsEngine.fts5) {
+            final ftsRows = await db.rawQuery(
+              '''
+              SELECT c.id,
+                     bm25(cases_fts, 12.0, 7.0, 2.0, 3.0, 1.0, 2.5, 6.0) AS rank_score,
+                     snippet(cases_fts, -1, '«', '»', '…', 22) AS hit_snippet
+              FROM cases_fts
+              JOIN cases c ON c.id = cases_fts.rowid
+              $ftsFilter
+              ORDER BY rank_score ASC
+              LIMIT 60
+              ''',
+              [ftsQuery, ...whereArgs],
+            );
 
-        for (final row in ftsRows) {
-          final id = row['id'] as int;
-          // SQLite BM25 returns negative scores where more negative means stronger match; inverting into (0, 1].
-          final rawRank = (row['rank_score'] as num?)?.toDouble() ?? 0.0;
-          final normalizedFts = 1.0 / (1.0 + math.exp(rawRank * 0.18));
-          ftsRanks[id] = normalizedFts.clamp(0.0, 1.0);
-          final snippet = (row['hit_snippet'] as String?)?.trim();
-          if (snippet != null && snippet.isNotEmpty) {
-            ftsSnippets[id] = snippet;
+            for (final row in ftsRows) {
+              final id = row['id'] as int;
+              final rawRank = (row['rank_score'] as num?)?.toDouble() ?? 0.0;
+              final normalizedFts = 1.0 / (1.0 + math.exp(rawRank * 0.18));
+              ftsRanks[id] = normalizedFts.clamp(0.0, 1.0);
+              final snippet = (row['hit_snippet'] as String?)?.trim();
+              if (snippet != null && snippet.isNotEmpty) {
+                ftsSnippets[id] = snippet;
+              }
+            }
+          } else {
+            // Querying Android-native FTS4 with snippet extraction and token-coverage scoring.
+            final ftsRows = await db.rawQuery(
+              '''
+              SELECT c.id,
+                     snippet(cases_fts, '«', '»', '…', -1, 22) AS hit_snippet
+              FROM cases_fts
+              JOIN cases c ON c.id = cases_fts.docid
+              $ftsFilter
+              LIMIT 60
+              ''',
+              [ftsQuery, ...whereArgs],
+            );
+
+            for (final row in ftsRows) {
+              final id = row['id'] as int;
+              final snippet = (row['hit_snippet'] as String?)?.trim() ?? '';
+              final highlightCount = RegExp(r'«[^»]+»').allMatches(snippet).length;
+              ftsRanks[id] = (0.55 + math.min(0.45, highlightCount * 0.12))
+                  .clamp(0.0, 1.0);
+              if (snippet.isNotEmpty) {
+                ftsSnippets[id] = snippet;
+              }
+            }
           }
+        } catch (_) {
+          // Falling back cleanly to local lexical + vector scoring if an unusual query token fails FTS parsing.
         }
-      } catch (_) {
-        // Falling back cleanly to local vector + lexical scoring if an unusual FTS syntax token fails to parse.
       }
     }
 
@@ -570,13 +746,18 @@ class HybridSearchService {
         .map((m) => m.group(0)!)
         .toList();
     final queryLower = trimmedQuery.toLowerCase();
+    final queryWords = RegExp(r'[a-z0-9]{2,}')
+        .allMatches(queryLower)
+        .map((m) => m.group(0)!)
+        .where((w) => !_stopWords.contains(w))
+        .toList();
 
     final scored = <CaseSearchResult>[];
 
     for (final row in candidateRows) {
       final legalCase = LegalCase.fromDbMap(row);
       final caseId = legalCase.id ?? -1;
-      final ftsScore = ftsRanks[caseId] ?? 0.0;
+      var ftsScore = ftsRanks[caseId] ?? 0.0;
 
       // Detecting exact or numeric G.R. / A.M. citation match for top-priority ranking.
       var exactCitation = false;
@@ -588,17 +769,32 @@ class HybridSearchService {
         exactCitation = true;
       }
 
+      // Computing lexical token coverage when FTS4 or fallback engine is active to preserve sharp phrase ranking.
+      if (ftsScore == 0.0 && queryWords.isNotEmpty) {
+        final searchable =
+            '${legalCase.grNumber} ${legalCase.title} ${legalCase.doctrines} ${legalCase.digestSummary} ${legalCase.fullText}'
+                .toLowerCase();
+        final matchedCount = queryWords.where(searchable.contains).length;
+        if (matchedCount > 0) {
+          ftsScore = (matchedCount / queryWords.length) * 0.75;
+        }
+      }
+
       // Computing cosine similarity over local legal concept + lexical term vectors for offline semantic recall.
       final docVector = _decodeVector(row['vector_json'] as String?);
       final semanticScore = cosineSimilarity(queryVector, docVector);
 
-      // Boosting matches where the query phrase appears verbatim in the title or established doctrines.
+      // Boosting matches where the query phrase appears verbatim in the title, doctrines, or full text.
       var phraseBonus = 0.0;
       if (legalCase.title.toLowerCase().contains(queryLower)) {
-        phraseBonus += 0.20;
+        phraseBonus += 0.24;
       }
       if (legalCase.doctrines.toLowerCase().contains(queryLower)) {
-        phraseBonus += 0.18;
+        phraseBonus += 0.20;
+      }
+      if (legalCase.fullText.toLowerCase().contains(queryLower) ||
+          legalCase.digestSummary.toLowerCase().contains(queryLower)) {
+        phraseBonus += 0.14;
       }
 
       final combinedScore = (exactCitation ? 0.50 : 0.0) +
@@ -606,7 +802,10 @@ class HybridSearchService {
           (semanticScore * 0.38) +
           phraseBonus;
 
-      if (exactCitation || ftsScore > 0.0 || semanticScore >= 0.08 || phraseBonus > 0.0) {
+      if (exactCitation ||
+          ftsScore > 0.0 ||
+          semanticScore >= 0.08 ||
+          phraseBonus > 0.0) {
         scored.add(
           CaseSearchResult(
             legalCase: legalCase,
@@ -614,7 +813,8 @@ class HybridSearchService {
             ftsScore: ftsScore,
             semanticScore: semanticScore,
             exactCitationMatch: exactCitation,
-            snippet: ftsSnippets[caseId] ?? _fallbackSnippet(legalCase, trimmedQuery),
+            snippet:
+                ftsSnippets[caseId] ?? _fallbackSnippet(legalCase, trimmedQuery),
           ),
         );
       }
@@ -629,8 +829,8 @@ class HybridSearchService {
     return scored.take(limit).toList();
   }
 
-  // Building a safe FTS5 MATCH expression supporting prefix matching on legal terms and G.R. numbers.
-  static String buildFtsQuery(String rawQuery) {
+  // Building a safe FTS5/FTS4 MATCH expression supporting prefix matching on legal terms and G.R. numbers.
+  static String buildFtsQuery(String rawQuery, {bool useFts4Syntax = false}) {
     final cleaned = rawQuery
         .replaceAll(RegExp(r'["*():^~]'), ' ')
         .replaceAll('-', ' ')
@@ -643,17 +843,22 @@ class HybridSearchService {
         .where((t) => t.length >= 2 && !_stopWords.contains(t.toLowerCase()))
         .toList();
 
-    if (tokens.isEmpty) {
-      final fallbackTokens = cleaned
-          .split(RegExp(r'\s+'))
+    final effectiveTokens = tokens.isNotEmpty
+        ? tokens
+        : cleaned.split(RegExp(r'\s+')).where((t) => t.isNotEmpty).toList();
+
+    if (effectiveTokens.isEmpty) return '';
+
+    // FTS4 expects bare prefix tokens (`term*`) rather than quoted prefix tokens (`"term"*`).
+    if (useFts4Syntax) {
+      return effectiveTokens
+          .map((t) => t.replaceAll(RegExp(r'[^a-zA-Z0-9_]'), ''))
           .where((t) => t.isNotEmpty)
-          .toList();
-      if (fallbackTokens.isEmpty) return '';
-      return fallbackTokens.map((t) => '"$t"*').join(' OR ');
+          .map((t) => '$t*')
+          .join(' OR ');
     }
 
-    // Joining tokens with OR in FTS5 while BM25 naturally rewards documents matching more terms.
-    return tokens.map((t) => '"$t"*').join(' OR ');
+    return effectiveTokens.map((t) => '"$t"*').join(' OR ');
   }
 
   /// Generates a normalized local sparse TF + legal concept vector for offline cosine similarity.
@@ -661,7 +866,6 @@ class HybridSearchService {
     final lower = text.toLowerCase();
     final weights = <String, double>{};
 
-    // Extracting normalized lexical tokens and statutory references.
     final words = RegExp(r'[a-z0-9]{2,}')
         .allMatches(lower)
         .map((m) => m.group(0)!)
@@ -673,13 +877,11 @@ class HybridSearchService {
       weights[stem] = (weights[stem] ?? 0.0) + 1.0;
     }
 
-    // Adding adjacent bigrams to capture Latin maxims and multi-word legal doctrines.
     for (var i = 0; i < words.length - 1; i++) {
       final bigram = '${_lightStem(words[i])}_${_lightStem(words[i + 1])}';
       weights[bigram] = (weights[bigram] ?? 0.0) + 0.6;
     }
 
-    // Projecting domain keywords into Philippine legal concept clusters so conceptual queries match doctrines offline.
     for (final entry in _legalConceptClusters.entries) {
       var clusterHits = 0.0;
       for (final trigger in entry.value) {
@@ -688,11 +890,11 @@ class HybridSearchService {
         }
       }
       if (clusterHits > 0) {
-        weights[entry.key] = (weights[entry.key] ?? 0.0) + (2.4 * math.log(1 + clusterHits));
+        weights[entry.key] =
+            (weights[entry.key] ?? 0.0) + (2.4 * math.log(1 + clusterHits));
       }
     }
 
-    // L2-normalizing vector weights so cosine similarity is a direct dot product.
     var normSq = 0.0;
     for (final value in weights.values) {
       normSq += value * value;
@@ -701,11 +903,11 @@ class HybridSearchService {
 
     final norm = math.sqrt(normSq);
     final normalized = <String, double>{};
-    // Retaining top 160 weighted dimensions per document to keep SQLite rows compact and fast.
     final sortedEntries = weights.entries.toList()
       ..sort((a, b) => b.value.compareTo(a.value));
     for (final entry in sortedEntries.take(160)) {
-      normalized[entry.key] = double.parse((entry.value / norm).toStringAsFixed(5));
+      normalized[entry.key] =
+          double.parse((entry.value / norm).toStringAsFixed(5));
     }
     return normalized;
   }

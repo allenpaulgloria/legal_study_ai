@@ -20,6 +20,15 @@ class _HomeSearchScreenState extends ConsumerState<HomeSearchScreen> {
   final TextEditingController _searchController = TextEditingController();
   Timer? _debounce;
 
+  static const List<String> _quickSearchSuggestions = [
+    'G.R. No. 101083',
+    'Article 36',
+    'estoppel by laches',
+    'battered woman',
+    'pork barrel',
+    'frustrated theft',
+  ];
+
   @override
   void dispose() {
     _debounce?.cancel();
@@ -265,7 +274,7 @@ class _HomeSearchScreenState extends ConsumerState<HomeSearchScreen> {
               style: TextStyle(fontWeight: FontWeight.w700, fontSize: 19),
             ),
             Text(
-              '${libraryState.totalCachedCount} offline decision(s) indexed in FTS5',
+              '${libraryState.totalCachedCount} offline decision(s) · ${libraryState.searchEngineLabel} + Vector',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: colorScheme.onSurfaceVariant,
               ),
@@ -342,6 +351,29 @@ class _HomeSearchScreenState extends ConsumerState<HomeSearchScreen> {
               },
             ),
           ),
+          if (_searchController.text.isEmpty && libraryState.totalCachedCount > 0)
+            SizedBox(
+              height: 42,
+              child: ListView.separated(
+                padding: const EdgeInsets.fromLTRB(16, 6, 16, 0),
+                scrollDirection: Axis.horizontal,
+                itemCount: _quickSearchSuggestions.length,
+                separatorBuilder: (_, _) => const SizedBox(width: 6),
+                itemBuilder: (context, index) {
+                  final term = _quickSearchSuggestions[index];
+                  return ActionChip(
+                    visualDensity: VisualDensity.compact,
+                    avatar: const Icon(Icons.search, size: 14),
+                    label: Text(term),
+                    onPressed: () {
+                      _searchController.text = term;
+                      ref.read(caseLibraryProvider.notifier).setQuery(term);
+                      setState(() {});
+                    },
+                  );
+                },
+              ),
+            ),
           if (libraryState.minYear != null ||
               libraryState.maxYear != null ||
               libraryState.goodLawFilter != null)
@@ -391,6 +423,37 @@ class _HomeSearchScreenState extends ConsumerState<HomeSearchScreen> {
   Widget _buildResultsList(CaseLibraryState state) {
     if (state.isLoading) {
       return const Center(child: CircularProgressIndicator());
+    }
+
+    if (state.errorMessage != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                Icons.error_outline,
+                size: 48,
+                color: Theme.of(context).colorScheme.error,
+              ),
+              const SizedBox(height: 12),
+              Text(
+                state.errorMessage!,
+                textAlign: TextAlign.center,
+                style: Theme.of(context).textTheme.bodyMedium,
+              ),
+              const SizedBox(height: 14),
+              FilledButton.icon(
+                onPressed: () =>
+                    ref.read(caseLibraryProvider.notifier).syncLandmarkPack(),
+                icon: const Icon(Icons.refresh),
+                label: const Text('Retry & Load Landmark Cases'),
+              ),
+            ],
+          ),
+        ),
+      );
     }
 
     if (state.results.isEmpty) {

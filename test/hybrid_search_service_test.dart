@@ -124,4 +124,58 @@ void main() {
       expect(hits.first.legalCase.hasDigest, isTrue);
     });
   });
+
+  group('Android FTS4 and Fallback Engine Compatibility', () {
+    test('works end-to-end when Android SQLite only supports FTS4', () async {
+      final dataService = ScDataService();
+      final fts4Service = HybridSearchService(
+        dbFactory: databaseFactoryFfiNoIsolate,
+        customDbPath: inMemoryDatabasePath,
+        preferredEngine: FtsEngine.fts4,
+      );
+
+      await fts4Service.upsertCases(dataService.getLandmarkFallbackCases());
+      expect(
+        fts4Service.activeEngine,
+        anyOf(equals(FtsEngine.fts4), equals(FtsEngine.fallback)),
+      );
+      expect(await fts4Service.getCaseCount(), greaterThanOrEqualTo(11));
+
+      final exactHit = await fts4Service.searchCases(query: 'G.R. No. 101083');
+      expect(exactHit, isNotEmpty);
+      expect(exactHit.first.legalCase.grNumber, equals('G.R. No. 101083'));
+      expect(exactHit.first.exactCitationMatch, isTrue);
+
+      final lachesHit = await fts4Service.searchCases(query: 'estoppel by laches');
+      expect(lachesHit, isNotEmpty);
+      expect(lachesHit.first.legalCase.grNumber, equals('G.R. No. L-21450'));
+
+      final conceptHit = await fts4Service.searchCases(query: 'pork barrel');
+      expect(conceptHit, isNotEmpty);
+      expect(conceptHit.first.legalCase.grNumber, equals('G.R. No. 208566'));
+
+      await fts4Service.close();
+    });
+
+    test('works cleanly in pure lexical + local vector fallback mode', () async {
+      final dataService = ScDataService();
+      final fallbackService = HybridSearchService(
+        dbFactory: databaseFactoryFfiNoIsolate,
+        customDbPath: inMemoryDatabasePath,
+        preferredEngine: FtsEngine.fallback,
+      );
+
+      await fallbackService.upsertCases(dataService.getLandmarkFallbackCases());
+      expect(fallbackService.activeEngine, equals(FtsEngine.fallback));
+
+      final hit = await fallbackService.searchCases(query: 'Article 36');
+      expect(hit, isNotEmpty);
+      expect(
+        hit.any((r) => r.legalCase.grNumber == 'G.R. No. 196359'),
+        isTrue,
+      );
+
+      await fallbackService.close();
+    });
+  });
 }
