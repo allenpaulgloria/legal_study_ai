@@ -84,6 +84,7 @@ class _CaseDetailScreenState extends ConsumerState<CaseDetailScreen> {
       final digest = await ref.read(geminiLegalServiceProvider).generateCaseDigest(
             apiKey: settings.geminiApiKey,
             legalCase: _case,
+            model: settings.geminiModel,
           );
 
       if (_case.id != null) {
@@ -139,6 +140,7 @@ class _CaseDetailScreenState extends ConsumerState<CaseDetailScreen> {
                 apiKey: settings.geminiApiKey,
                 factPattern: factPattern,
                 retrievedCases: contextCases.take(3).toList(),
+                model: settings.geminiModel,
               );
 
       if (mounted) {
@@ -410,7 +412,9 @@ class _CaseDetailScreenState extends ConsumerState<CaseDetailScreen> {
 
   Widget _buildDigestTab(ThemeData theme) {
     final colorScheme = theme.colorScheme;
-    final hasKey = ref.watch(settingsProvider).value?.hasApiKey ?? false;
+    final settings = ref.watch(settingsProvider).value;
+    final hasKey = settings?.hasApiKey ?? false;
+    final activeModel = settings?.geminiModel ?? GeminiLegalService.modelName;
 
     return ListView(
       padding: const EdgeInsets.fromLTRB(16, 16, 16, 32),
@@ -427,7 +431,7 @@ class _CaseDetailScreenState extends ConsumerState<CaseDetailScreen> {
                     const SizedBox(width: 8),
                     Expanded(
                       child: Text(
-                        'Strictly Grounded Case Digest (${GeminiLegalService.modelName})',
+                        'Strictly Grounded Case Digest ($activeModel)',
                         style: theme.textTheme.titleSmall?.copyWith(
                           fontWeight: FontWeight.w700,
                         ),
@@ -464,7 +468,7 @@ class _CaseDetailScreenState extends ConsumerState<CaseDetailScreen> {
                 if (!hasKey) ...[
                   const SizedBox(height: 8),
                   Text(
-                    'Tip: Add your Google AI Studio API key in Settings to enable Gemini 2.5 Flash synthesis.',
+                    'Tip: Add your Google AI Studio API key in Settings to enable Gemini AI synthesis.',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: colorScheme.error,
                     ),
@@ -524,7 +528,7 @@ class _CaseDetailScreenState extends ConsumerState<CaseDetailScreen> {
                 ),
                 const SizedBox(height: 4),
                 Text(
-                  'Paste a hypothetical fact pattern. Gemini 2.5 Flash pairs this case with top FTS5-retrieved local authorities to draft a grounded Answer, Legal Basis, Application, and Conclusion.',
+                  'Paste a hypothetical fact pattern. Gemini pairs this case with top locally retrieved authorities to draft a grounded Answer, Legal Basis, Application, and Conclusion.',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: colorScheme.onSurfaceVariant,
                   ),

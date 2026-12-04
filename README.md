@@ -1,6 +1,6 @@
 # Legal Study AI · PH
 
-A Flutter Android application for Philippine Jurisprudence and Law School study, combining offline SQLite **FTS5 + local vector hybrid search** with **Google Gemini 2.5 Flash** (BYOK) for strictly grounded Case Digests, ALAC Bar Q&A issue spotting, and interactive Socratic recitations.
+A Flutter Android application for Philippine Jurisprudence and Law School study, combining offline SQLite **FTS5/FTS4 + local vector hybrid search** with **Google Gemini 3.5 Flash-Lite** (BYOK, configurable model) for strictly grounded Case Digests, ALAC Bar Q&A issue spotting, and interactive Socratic recitations.
 
 ## Features
 
@@ -16,9 +16,9 @@ A Flutter Android application for Philippine Jurisprudence and Law School study,
   - Strictly grounded **Case Digest** generation (**Facts**, **Issues**, **Ruling / Ratio Decidendi**, **Doctrines Established**) cached back into SQLite FTS5.
   - **ALAC Issue Spotter** (**Answer**, **Legal Basis**, **Application**, **Conclusion**) pairing the active case with top FTS5-retrieved local authorities.
 - **Interactive Socratic Recitation Simulator (`SocraticQuizScreen`)**
-  - Practice per-case or per-subject recitations against a strict Philippine law professor powered by `gemini-2.5-flash`.
+  - Practice per-case or per-subject recitations against a strict Philippine law professor powered by `gemini-3.5-flash-lite` (or `gemini-3.6-flash`).
 - **BYOK Settings (`SettingsScreen`)**
-  - Local configuration for Google AI Studio API key (`gemini-2.5-flash`), custom public jurisprudence endpoint URL, Material 3 light/dark theme mode, and offline SQLite cache management.
+  - Local configuration for Google AI Studio API key, selectable Gemini model (`gemini-3.5-flash-lite` / `gemini-3.6-flash` / custom), custom public jurisprudence endpoint URL, Material 3 light/dark theme mode, and offline SQLite cache management.
 
 ## Getting Started
 

@@ -7,7 +7,7 @@
 
 ## 1. Application Overview
 
-**Legal Study AI · PH** is an offline-first Android study companion built for Philippine law students and Bar examinees who need instant access to Supreme Court jurisprudence, exact G.R. citation lookup, and grounded AI study tools without hallucinated case citations. The application pairs a local **SQLite Full-Text Search (FTS5 / Android-native FTS4) + conceptual vector hybrid search engine** with **Google Gemini 2.5 Flash** (Bring-Your-Own-Key) for grounded Case Digests, ALAC Bar Q&A issue spotting, and interactive Socratic recitations. Built with **Flutter (Material 3)**, **Dart**, **Riverpod 3 (`flutter_riverpod`)**, **SQLite (`sqflite`)**, **`shared_preferences`**, **`http` / `html`**, and **`google_generative_ai`**, it runs reliably offline on Android devices (`minSdk = 24`) and syncs cleanly with configurable public jurisprudence sources.
+**Legal Study AI · PH** is an offline-first Android study companion built for Philippine law students and Bar examinees who need instant access to Supreme Court jurisprudence, exact G.R. citation lookup, and grounded AI study tools without hallucinated case citations. The application pairs a local **SQLite Full-Text Search (FTS5 / Android-native FTS4) + conceptual vector hybrid search engine** with **Google Gemini 3.5 Flash-Lite** (Bring-Your-Own-Key, configurable model selector) for grounded Case Digests, ALAC Bar Q&A issue spotting, and interactive Socratic recitations. Built with **Flutter (Material 3)**, **Dart**, **Riverpod 3 (`flutter_riverpod`)**, **SQLite (`sqflite`)**, **`shared_preferences`**, **`http` / `html`**, and **`google_generative_ai`**, it runs reliably offline on Android devices (`minSdk = 24`) and syncs cleanly with configurable public jurisprudence sources.
 
 ---
 
@@ -28,7 +28,7 @@ legal_study_ai/
 │   ├── services/
 │   │   ├── hybrid_search_service.dart    # Local SQLite persistence, FTS5/FTS4 auto-negotiation & vector scoring
 │   │   ├── sc_data_service.dart          # Async HTTP client, JSON/RSS/HTML parsers & offline landmark archive
-│   │   ├── gemini_legal_service.dart     # Gemini 2.5 Flash grounded RAG digests, ALAC & Socratic chat sessions
+│   │   ├── gemini_legal_service.dart     # Gemini 3.5 Flash-Lite grounded RAG digests, ALAC & Socratic sessions
 │   │   └── settings_service.dart         # SharedPreferences persistence for BYOK key, endpoint & theme mode
 │   └── screens/
 │       ├── home_search_screen.dart       # Debounced hybrid search, metadata filters, sync sheet & result cards
@@ -55,7 +55,7 @@ legal_study_ai/
 | :--- | :--- | :--- |
 | **UI Layout & Navigation** | Responsive Material 3 shell adapts from `NavigationBar` (mobile) to `NavigationRail` (`>= 760dp` tablets) using `IndexedStack` to preserve tab scroll state. Supports modal bottom sheets (`Sync`, `Filters`), 3-tab `DefaultTabController` reader (`Full Text` / `AI Digest` / `ALAC Spotter`), and dynamic light/dark themes. | `lib/main.dart` (`AppShell`), `lib/theme/app_theme.dart` (`AppTheme`), `lib/screens/home_search_screen.dart`, `lib/screens/case_detail_screen.dart` |
 | **State Management & Screen Lifecycle** | Unidirectional reactive state via Riverpod 3 (`AsyncNotifierProvider`, `NotifierProvider`) decoupled from widgets. Proper widget & service lifecycle cleanup: `Timer` and `TextEditingController` / `ScrollController` disposed in `State.dispose()`, plus `ref.onDispose()` closing SQLite handles cleanly. | `lib/providers/app_providers.dart` (`CaseLibraryNotifier`, `SettingsNotifier`), `lib/screens/home_search_screen.dart` (`dispose`), `lib/screens/socratic_quiz_screen.dart` (`dispose`) |
-| **Data Persistence & Networking** | **Local DB:** SQLite (`sqflite`) with versioned migrations (`v2`), triggers, automatic `FTS5 → FTS4 → Hybrid Local` Android capability negotiation, and stored TF/concept vectors for offline cosine similarity. **Key-Value:** `SharedPreferences` for BYOK settings. **Networking:** Async `http.Client` with 12s timeout + JSON/RSS/HTML parsing + Gemini 2.5 Flash SDK. | `lib/services/hybrid_search_service.dart` (`_setupFtsIndex`, `searchCases`), `lib/services/settings_service.dart`, `lib/services/sc_data_service.dart` (`syncDecisions`, `parsePayload`), `lib/services/gemini_legal_service.dart` |
+| **Data Persistence & Networking** | **Local DB:** SQLite (`sqflite`) with versioned migrations (`v2`), triggers, automatic `FTS5 → FTS4 → Hybrid Local` Android capability negotiation, and stored TF/concept vectors for offline cosine similarity. **Key-Value:** `SharedPreferences` for BYOK settings & active model ID. **Networking:** Async `http.Client` with 12s timeout + JSON/RSS/HTML parsing + Gemini 3.5 Flash-Lite SDK. | `lib/services/hybrid_search_service.dart` (`_setupFtsIndex`, `searchCases`), `lib/services/settings_service.dart`, `lib/services/sc_data_service.dart` (`syncDecisions`, `parsePayload`), `lib/services/gemini_legal_service.dart` |
 | **Input Validation & Error Handling** | FTS query sanitizer strips unsafe operator characters; BYOK guard throws typed `GeminiConfigurationException` / `GeminiServiceException`; empty hypothetical prompts are blocked pre-flight; destructive cache clear requires an `AlertDialog` confirmation; startup/search errors surface a clean retry UI instead of an infinite spinner. | `lib/services/hybrid_search_service.dart` (`buildFtsQuery`), `lib/services/gemini_legal_service.dart` (`_requireApiKey`), `lib/providers/app_providers.dart` (`_initializeLibrary`), `lib/screens/settings_screen.dart` (`_confirmClearCache`) |
 
 ---
@@ -79,7 +79,7 @@ legal_study_ai/
    - **Code Highlight:** `lib/screens/socratic_quiz_screen.dart` → `_startRecitation()` and `SocraticRecitationSession`.
 
 5. **BYOK Settings, Remote Sync & Automated Tests (~35s)**
-   - **On Screen:** Open **Settings & BYOK** to show masked Gemini API key entry (`gemini-2.5-flash`), configurable LawPhil / SC E-Library endpoint presets, Light/Dark theme toggle, and SQLite cache stats. Briefly show `flutter test` passing all 13 tests.
+   - **On Screen:** Open **Settings & BYOK** to show masked Gemini API key entry, runtime model switcher (`gemini-3.5-flash-lite` / `gemini-3.6-flash`), configurable LawPhil / SC E-Library endpoint presets, Light/Dark theme toggle, and SQLite cache stats. Briefly show `flutter test` passing all 13 tests.
    - **Code Highlight:** `lib/providers/app_providers.dart` (`SettingsNotifier`) and `test/hybrid_search_service_test.dart`.
 
 ---

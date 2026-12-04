@@ -84,6 +84,7 @@ class _SocraticQuizScreenState extends ConsumerState<SocraticQuizScreen> {
             apiKey: settings.geminiApiKey,
             focusCases: focusCases,
             topicLabel: topicLabel,
+            model: settings.geminiModel,
           );
       final opening = await session.openingQuestion();
       if (!mounted) return;
@@ -468,7 +469,7 @@ class _SocraticQuizScreenState extends ConsumerState<SocraticQuizScreen> {
             ),
             const SizedBox(height: 8),
             Text(
-              'Gemini 2.5 Flash acts as a strict Philippine law professor—grilling you one question at a time on facts, procedural posture, issue, ruling, and doctrine, grading each answer strictly against the actual Supreme Court decision.',
+              'Gemini acts as a strict Philippine law professor—grilling you one question at a time on facts, procedural posture, issue, ruling, and doctrine, grading each answer strictly against the actual Supreme Court decision.',
               textAlign: TextAlign.center,
               style: theme.textTheme.bodyMedium?.copyWith(
                 color: colorScheme.onSurfaceVariant,

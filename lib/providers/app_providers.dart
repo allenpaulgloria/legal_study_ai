@@ -58,6 +58,16 @@ class SettingsNotifier extends AsyncNotifier<AppSettings> {
     state = AsyncData(current.copyWith(geminiApiKey: apiKey.trim()));
   }
 
+  Future<void> updateGeminiModel(String model) async {
+    final service = ref.read(settingsServiceProvider);
+    await service.saveGeminiModel(model);
+    final current = state.value ?? const AppSettings();
+    final cleaned = model.trim().isEmpty
+        ? GeminiLegalService.modelName
+        : model.trim();
+    state = AsyncData(current.copyWith(geminiModel: cleaned));
+  }
+
   Future<void> updateEndpointUrl(String url) async {
     final service = ref.read(settingsServiceProvider);
     await service.saveEndpointUrl(url);

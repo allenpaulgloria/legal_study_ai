@@ -27,6 +27,7 @@ class SettingsScreen extends ConsumerStatefulWidget {
 
 class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   final TextEditingController _apiKeyController = TextEditingController();
+  final TextEditingController _modelController = TextEditingController();
   final TextEditingController _endpointController = TextEditingController();
   bool _obscureApiKey = true;
   bool _initializedControllers = false;
@@ -34,6 +35,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
   @override
   void dispose() {
     _apiKeyController.dispose();
+    _modelController.dispose();
     _endpointController.dispose();
     super.dispose();
   }
@@ -82,6 +84,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
     final settings = settingsAsync.value;
     if (settings != null && !_initializedControllers) {
       _apiKeyController.text = settings.geminiApiKey;
+      _modelController.text = settings.geminiModel;
       _endpointController.text = settings.endpointUrl;
       _initializedControllers = true;
     }
@@ -129,7 +132,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             borderRadius: BorderRadius.circular(6),
                           ),
                           child: Text(
-                            GeminiLegalService.modelName,
+                            current.geminiModel,
                             style: theme.textTheme.labelSmall?.copyWith(
                               fontWeight: FontWeight.w700,
                             ),
@@ -139,7 +142,7 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                     ),
                     const SizedBox(height: 6),
                     Text(
-                      'Enter your Google AI Studio API key. Stored locally on this device to power Case Digests, ALAC Bar Q&A, and Socratic Recitation on ${GeminiLegalService.modelName}.',
+                      'Enter your Google AI Studio API key. Stored locally on this device to power Case Digests, ALAC Bar Q&A, and Socratic Recitation on ${current.geminiModel}.',
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: colorScheme.onSurfaceVariant,
                       ),
@@ -166,6 +169,35 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
+                    TextField(
+                      controller: _modelController,
+                      autocorrect: false,
+                      enableSuggestions: false,
+                      decoration: const InputDecoration(
+                        labelText: 'Gemini Model ID',
+                        hintText: GeminiLegalService.modelName,
+                        prefixIcon: Icon(Icons.memory_outlined),
+                      ),
+                    ),
+                    const SizedBox(height: 8),
+                    Wrap(
+                      spacing: 8,
+                      runSpacing: 6,
+                      children: GeminiLegalService.recommendedModels.map((m) {
+                        return ChoiceChip(
+                          label: Text(m),
+                          selected: current.geminiModel == m,
+                          onSelected: (_) async {
+                            _modelController.text = m;
+                            await ref
+                                .read(settingsProvider.notifier)
+                                .updateGeminiModel(m);
+                            _showMessage('Switched Gemini model to $m.');
+                          },
+                        );
+                      }).toList(),
+                    ),
+                    const SizedBox(height: 12),
                     Row(
                       children: [
                         FilledButton.icon(
@@ -173,10 +205,13 @@ class _SettingsScreenState extends ConsumerState<SettingsScreen> {
                             await ref
                                 .read(settingsProvider.notifier)
                                 .updateApiKey(_apiKeyController.text);
-                            _showMessage('Gemini API key saved locally.');
+                            await ref
+                                .read(settingsProvider.notifier)
+                                .updateGeminiModel(_modelController.text);
+                            _showMessage('Gemini API key and model saved locally.');
                           },
                           icon: const Icon(Icons.save_outlined, size: 18),
-                          label: const Text('Save Key'),
+                          label: const Text('Save AI Config'),
                         ),
                         const SizedBox(width: 10),
                         if (current.hasApiKey)

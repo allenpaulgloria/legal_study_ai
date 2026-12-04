@@ -1,4 +1,4 @@
-/// Cloud AI service integrating Google Gemini 2.5 Flash for grounded legal
+/// Cloud AI service integrating Google Gemini 3.5 Flash-Lite for grounded legal
 /// study workflows.
 ///
 /// Responsibility: Encapsulates BYOK API key validation, grounded RAG prompt
@@ -11,13 +11,18 @@ import 'package:google_generative_ai/google_generative_ai.dart';
 
 import '../models/legal_case.dart';
 
-/// Orchestrates grounded Philippine legal AI workflows on `gemini-2.5-flash`.
+/// Orchestrates grounded Philippine legal AI workflows on Gemini 3.5+ models.
 ///
-/// Enforces strict citation grounding via system instructions and throws typed
-/// exceptions ([GeminiConfigurationException], [GeminiServiceException]) so the
-/// UI can surface clear recovery guidance.
+/// Defaults to `gemini-3.5-flash-lite` (with runtime model selection supported
+/// via Settings), enforces strict citation grounding via system instructions,
+/// and throws typed exceptions ([GeminiConfigurationException],
+/// [GeminiServiceException]) so the UI can surface clear recovery guidance.
 class GeminiLegalService {
-  static const String modelName = 'gemini-2.5-flash';
+  static const String modelName = 'gemini-3.5-flash-lite';
+  static const List<String> recommendedModels = [
+    'gemini-3.5-flash-lite',
+    'gemini-3.6-flash',
+  ];
 
   /// Verifies that the user has supplied a non-empty BYOK Google AI Studio API key.
   static void _requireApiKey(String apiKey) {
@@ -32,15 +37,18 @@ class GeminiLegalService {
   Future<String> generateCaseDigest({
     required String apiKey,
     required LegalCase legalCase,
+    String? model,
   }) async {
     _requireApiKey(apiKey);
+    final selectedModel =
+        (model == null || model.trim().isEmpty) ? modelName : model.trim();
 
-    final model = GenerativeModel(
-      model: modelName,
+    final generativeModel = GenerativeModel(
+      model: selectedModel,
       apiKey: apiKey.trim(),
       generationConfig: GenerationConfig(
         temperature: 0.2,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 8192,
       ),
       systemInstruction: Content.system(
         'You are a Philippine Supreme Court legal analyst and Bar review mentor. '
@@ -76,7 +84,7 @@ Requirements:
 - Keep each section concise, exam-ready, and precise for Philippine Bar study.
 ''';
 
-    final response = await model.generateContent([Content.text(prompt)]);
+    final response = await generativeModel.generateContent([Content.text(prompt)]);
     final text = response.text?.trim();
     if (text == null || text.isEmpty) {
       throw const GeminiServiceException(
@@ -91,6 +99,7 @@ Requirements:
     required String apiKey,
     required String factPattern,
     required List<LegalCase> retrievedCases,
+    String? model,
   }) async {
     _requireApiKey(apiKey);
     if (factPattern.trim().isEmpty) {
@@ -99,12 +108,15 @@ Requirements:
       );
     }
 
-    final model = GenerativeModel(
-      model: modelName,
+    final selectedModel =
+        (model == null || model.trim().isEmpty) ? modelName : model.trim();
+
+    final generativeModel = GenerativeModel(
+      model: selectedModel,
       apiKey: apiKey.trim(),
       generationConfig: GenerationConfig(
         temperature: 0.25,
-        maxOutputTokens: 2048,
+        maxOutputTokens: 8192,
       ),
       systemInstruction: Content.system(
         'You are a top Philippine Bar Exam coach teaching the ALAC (Answer, Legal Basis, Application, Conclusion) method. '
@@ -152,7 +164,7 @@ Rules:
 - End with a crisp one-sentence Conclusion.
 ''';
 
-    final response = await model.generateContent([Content.text(prompt)]);
+    final response = await generativeModel.generateContent([Content.text(prompt)]);
     final text = response.text?.trim();
     if (text == null || text.isEmpty) {
       throw const GeminiServiceException(
@@ -167,6 +179,7 @@ Rules:
     required String apiKey,
     required List<LegalCase> focusCases,
     required String topicLabel,
+    String? model,
   }) {
     _requireApiKey(apiKey);
     if (focusCases.isEmpty) {
@@ -186,12 +199,15 @@ Rules:
       caseContext.writeln('FULL TEXT:\n${c.fullText}\n---');
     }
 
-    final model = GenerativeModel(
-      model: modelName,
+    final selectedModel =
+        (model == null || model.trim().isEmpty) ? modelName : model.trim();
+
+    final generativeModel = GenerativeModel(
+      model: selectedModel,
       apiKey: apiKey.trim(),
       generationConfig: GenerationConfig(
         temperature: 0.35,
-        maxOutputTokens: 1024,
+        maxOutputTokens: 4096,
       ),
       systemInstruction: Content.system('''
 You are a strict, sharp, yet fair Philippine Law School Professor conducting a Socratic recitation on: $topicLabel.
@@ -221,7 +237,7 @@ $caseContext
     );
 
     return SocraticRecitationSession(
-      chat: model.startChat(),
+      chat: generativeModel.startChat(),
       topicLabel: topicLabel,
     );
   }
