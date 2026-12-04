@@ -1,0 +1,306 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../models/legal_case.dart';
+import '../services/gemini_legal_service.dart';
+import '../services/hybrid_search_service.dart';
+import '../services/sc_data_service.dart';
+import '../services/settings_service.dart';
+
+// Registering singleton services in Riverpod so screens stay lean and testable.
+final settingsServiceProvider = Provider<SettingsService>(
+  (ref) => SettingsService(),
+);
+
+final hybridSearchServiceProvider = Provider<HybridSearchService>(
+  (ref) {
+    final service = HybridSearchService();
+    ref.onDispose(() {
+      service.close();
+    });
+    return service;
+  },
+);
+
+final scDataServiceProvider = Provider<ScDataService>(
+  (ref) => ScDataService(),
+);
+
+final geminiLegalServiceProvider = Provider<GeminiLegalService>(
+  (ref) => GeminiLegalService(),
+);
+
+/// Manages persisted BYOK API key, jurisprudence endpoint URL, and app theme mode.
+class SettingsNotifier extends AsyncNotifier<AppSettings> {
+  @override
+  Future<AppSettings> build() async {
+    return ref.read(settingsServiceProvider).loadSettings();
+  }
+
+  Future<void> updateApiKey(String apiKey) async {
+    final service = ref.read(settingsServiceProvider);
+    await service.saveApiKey(apiKey);
+    final current = state.value ?? const AppSettings();
+    state = AsyncData(current.copyWith(geminiApiKey: apiKey.trim()));
+  }
+
+  Future<void> updateEndpointUrl(String url) async {
+    final service = ref.read(settingsServiceProvider);
+    await service.saveEndpointUrl(url);
+    final current = state.value ?? const AppSettings();
+    final cleaned =
+        url.trim().isEmpty ? ScDataService.defaultLawPhilEndpoint : url.trim();
+    state = AsyncData(current.copyWith(endpointUrl: cleaned));
+  }
+
+  Future<void> updateThemeMode(ThemeMode mode) async {
+    final service = ref.read(settingsServiceProvider);
+    await service.saveThemeMode(mode);
+    final current = state.value ?? const AppSettings();
+    state = AsyncData(current.copyWith(themeMode: mode));
+  }
+
+  Future<void> markSeeded(bool value) async {
+    final service = ref.read(settingsServiceProvider);
+    await service.markSeeded(value);
+    final current = state.value ?? const AppSettings();
+    state = AsyncData(current.copyWith(initialSeedDone: value));
+  }
+}
+
+final settingsProvider = AsyncNotifierProvider<SettingsNotifier, AppSettings>(
+  SettingsNotifier.new,
+);
+
+/// Immutable snapshot of the local jurisprudence library, filters, and hybrid search output.
+class CaseLibraryState {
+  const CaseLibraryState({
+    this.results = const [],
+    this.query = '',
+    this.selectedSubject = LegalSubjects.all,
+    this.minYear,
+    this.maxYear,
+    this.goodLawFilter,
+    this.totalCachedCount = 0,
+    this.availableYears = const [],
+    this.isLoading = true,
+    this.isSyncing = false,
+    this.statusMessage,
+  });
+
+  final List<CaseSearchResult> results;
+  final String query;
+  final String selectedSubject;
+  final int? minYear;
+  final int? maxYear;
+  final GoodLawStatus? goodLawFilter;
+  final int totalCachedCount;
+  final List<int> availableYears;
+  final bool isLoading;
+  final bool isSyncing;
+  final String? statusMessage;
+
+  bool get hasActiveFilters =>
+      selectedSubject != LegalSubjects.all ||
+      minYear != null ||
+      maxYear != null ||
+      goodLawFilter != null;
+
+  CaseLibraryState copyWith({
+    List<CaseSearchResult>? results,
+    String? query,
+    String? selectedSubject,
+    int? Function()? minYear,
+    int? Function()? maxYear,
+    GoodLawStatus? Function()? goodLawFilter,
+    int? totalCachedCount,
+    List<int>? availableYears,
+    bool? isLoading,
+    bool? isSyncing,
+    String? Function()? statusMessage,
+  }) {
+    return CaseLibraryState(
+      results: results ?? this.results,
+      query: query ?? this.query,
+      selectedSubject: selectedSubject ?? this.selectedSubject,
+      minYear: minYear != null ? minYear() : this.minYear,
+      maxYear: maxYear != null ? maxYear() : this.maxYear,
+      goodLawFilter:
+          goodLawFilter != null ? goodLawFilter() : this.goodLawFilter,
+      totalCachedCount: totalCachedCount ?? this.totalCachedCount,
+      availableYears: availableYears ?? this.availableYears,
+      isLoading: isLoading ?? this.isLoading,
+      isSyncing: isSyncing ?? this.isSyncing,
+      statusMessage:
+          statusMessage != null ? statusMessage() : this.statusMessage,
+    );
+  }
+}
+
+// Coordinating SQLite FTS5 hybrid search, initial landmark seeding, remote syncing, and cached digests.
+class CaseLibraryNotifier extends Notifier<CaseLibraryState> {
+  @override
+  CaseLibraryState build() {
+    Future.microtask(_initializeLibrary);
+    return const CaseLibraryState(isLoading: true);
+  }
+
+  Future<void> _initializeLibrary() async {
+    final searchService = ref.read(hybridSearchServiceProvider);
+    final dataService = ref.read(scDataServiceProvider);
+    final settingsService = ref.read(settingsServiceProvider);
+
+    final count = await searchService.getCaseCount();
+    final settings = await settingsService.loadSettings();
+
+    // Auto-seeding landmark Philippine Supreme Court decisions on first boot so offline study works immediately.
+    if (count == 0 && !settings.initialSeedDone) {
+      await searchService.upsertCases(dataService.getLandmarkFallbackCases());
+      await settingsService.markSeeded(true);
+    }
+
+    await refreshResults();
+  }
+
+  Future<void> refreshResults() async {
+    state = state.copyWith(isLoading: true);
+    final searchService = ref.read(hybridSearchServiceProvider);
+
+    final results = await searchService.searchCases(
+      query: state.query,
+      subject: state.selectedSubject,
+      minYear: state.minYear,
+      maxYear: state.maxYear,
+      goodLawStatus: state.goodLawFilter,
+    );
+    final total = await searchService.getCaseCount();
+    final years = await searchService.getAvailableYears();
+
+    state = state.copyWith(
+      results: results,
+      totalCachedCount: total,
+      availableYears: years,
+      isLoading: false,
+    );
+  }
+
+  Future<void> setQuery(String query) async {
+    state = state.copyWith(query: query);
+    await refreshResults();
+  }
+
+  Future<void> setSubject(String subject) async {
+    state = state.copyWith(selectedSubject: subject);
+    await refreshResults();
+  }
+
+  Future<void> setMetadataFilters({
+    int? minYear,
+    int? maxYear,
+    GoodLawStatus? goodLawFilter,
+  }) async {
+    state = state.copyWith(
+      minYear: () => minYear,
+      maxYear: () => maxYear,
+      goodLawFilter: () => goodLawFilter,
+    );
+    await refreshResults();
+  }
+
+  Future<void> clearFilters() async {
+    state = state.copyWith(
+      selectedSubject: LegalSubjects.all,
+      minYear: () => null,
+      maxYear: () => null,
+      goodLawFilter: () => null,
+    );
+    await refreshResults();
+  }
+
+  /// Syncs decisions from the configured public repository (or offline landmark pack) and caches them in SQLite.
+  Future<String> syncFromSource({
+    String query = '',
+    String? subject,
+  }) async {
+    state = state.copyWith(isSyncing: true, statusMessage: () => null);
+    try {
+      final settings = await ref.read(settingsProvider.future);
+      final dataService = ref.read(scDataServiceProvider);
+      final searchService = ref.read(hybridSearchServiceProvider);
+
+      final outcome = await dataService.syncDecisions(
+        endpointUrl: settings.endpointUrl,
+        query: query,
+        subject: subject,
+      );
+
+      if (outcome.cases.isNotEmpty) {
+        await searchService.upsertCases(outcome.cases);
+      }
+
+      await refreshResults();
+      state = state.copyWith(
+        isSyncing: false,
+        statusMessage: () => outcome.message,
+      );
+      return outcome.message;
+    } catch (e) {
+      final errorMsg = 'Sync failed: $e';
+      state = state.copyWith(
+        isSyncing: false,
+        statusMessage: () => errorMsg,
+      );
+      return errorMsg;
+    }
+  }
+
+  /// Restores the full landmark Philippine Supreme Court dataset into SQLite.
+  Future<int> syncLandmarkPack() async {
+    state = state.copyWith(isSyncing: true);
+    final dataService = ref.read(scDataServiceProvider);
+    final searchService = ref.read(hybridSearchServiceProvider);
+
+    final seeded = await searchService.upsertCases(
+      dataService.getLandmarkFallbackCases(),
+    );
+    await ref.read(settingsProvider.notifier).markSeeded(true);
+    await refreshResults();
+    state = state.copyWith(
+      isSyncing: false,
+      statusMessage: () => 'Synced $seeded landmark Philippine Supreme Court decisions.',
+    );
+    return seeded;
+  }
+
+  Future<void> saveCaseDigest(int caseId, String digestMarkdown) async {
+    await ref
+        .read(hybridSearchServiceProvider)
+        .updateCaseDigest(caseId, digestMarkdown);
+    await refreshResults();
+  }
+
+  Future<void> clearLocalCache() async {
+    await ref.read(hybridSearchServiceProvider).clearAllCases();
+    await refreshResults();
+    state = state.copyWith(
+      statusMessage: () => 'Local jurisprudence cache cleared.',
+    );
+  }
+}
+
+final caseLibraryProvider =
+    NotifierProvider<CaseLibraryNotifier, CaseLibraryState>(
+  CaseLibraryNotifier.new,
+);
+
+/// Controls the active bottom-navigation tab across the root app shell.
+class NavIndexNotifier extends Notifier<int> {
+  @override
+  int build() => 0;
+
+  void setIndex(int index) => state = index;
+}
+
+final navIndexProvider = NotifierProvider<NavIndexNotifier, int>(
+  NavIndexNotifier.new,
+);
