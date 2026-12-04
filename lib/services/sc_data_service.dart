@@ -1,3 +1,12 @@
+/// Remote Philippine jurisprudence fetcher, multi-format parser, and offline
+/// landmark archive.
+///
+/// Responsibility: Executes asynchronous HTTP requests against configurable
+/// public legal endpoints, parses JSON, RSS/Atom XML, or LawPhil/SC E-Library
+/// HTML responses into [LegalCase] records, and degrades gracefully to a
+/// curated offline dataset when network requests fail or return no matches.
+library;
+
 import 'dart:convert';
 
 import 'package:html/parser.dart' as html_parser;
@@ -18,7 +27,11 @@ class SyncOutcome {
   final String message;
 }
 
-// Fetching and parsing Philippine Supreme Court decisions from configurable public endpoints (LawPhil / SC E-Library / JSON / RSS) with an authentic landmark fallback pack.
+/// Fetches and parses Philippine Supreme Court decisions from remote sources or
+/// the bundled offline landmark archive.
+///
+/// Accepts an injectable [http.Client] to support deterministic unit testing
+/// without hitting live network endpoints.
 class ScDataService {
   ScDataService({http.Client? httpClient})
       : _httpClient = httpClient ?? http.Client();

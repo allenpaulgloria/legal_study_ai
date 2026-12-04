@@ -1,8 +1,15 @@
+/// Centralized Material 3 design system and semantic color tokens.
+///
+/// Responsibility: Isolates light/dark [ThemeData] definitions and citator
+/// status colors from screen widgets so visual styling stays consistent and
+/// maintainable across the entire app.
+library;
+
 import 'package:flutter/material.dart';
 
 import '../models/legal_case.dart';
 
-// Defining a calm judicial Material 3 palette tuned for long-form Philippine jurisprudence reading in light and dark modes.
+/// Material 3 light and dark theme factory tuned for long-form legal reading.
 class AppTheme {
   static const Color judicialNavy = Color(0xFF1B365D);
   static const Color antiqueGold = Color(0xFFC59B27);
@@ -98,6 +105,7 @@ class AppTheme {
     );
   }
 
+  /// Returns a semantic badge color for [status] adapted to [brightness].
   static Color statusColor(GoodLawStatus status, Brightness brightness) {
     final isDark = brightness == Brightness.dark;
     return switch (status) {

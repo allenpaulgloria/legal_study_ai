@@ -1,8 +1,21 @@
+/// Cloud AI service integrating Google Gemini 2.5 Flash for grounded legal
+/// study workflows.
+///
+/// Responsibility: Encapsulates BYOK API key validation, grounded RAG prompt
+/// assembly (Case Digests, ALAC Bar Exam analysis), and stateful multi-turn
+/// Socratic recitation chat sessions, isolating external AI SDK dependencies
+/// from presentation widgets.
+library;
+
 import 'package:google_generative_ai/google_generative_ai.dart';
 
 import '../models/legal_case.dart';
 
-// Orchestrating grounded Philippine Legal AI workflows on Gemini 2.5 Flash (Case Digests, ALAC Bar Q&A, and Socratic Recitation).
+/// Orchestrates grounded Philippine legal AI workflows on `gemini-2.5-flash`.
+///
+/// Enforces strict citation grounding via system instructions and throws typed
+/// exceptions ([GeminiConfigurationException], [GeminiServiceException]) so the
+/// UI can surface clear recovery guidance.
 class GeminiLegalService {
   static const String modelName = 'gemini-2.5-flash';
 
@@ -260,6 +273,7 @@ class SocraticRecitationSession {
   }
 }
 
+/// Domain exception raised when a BYOK Gemini API key is missing.
 class GeminiConfigurationException implements Exception {
   const GeminiConfigurationException(this.message);
   final String message;
@@ -268,6 +282,7 @@ class GeminiConfigurationException implements Exception {
   String toString() => message;
 }
 
+/// Domain exception raised when Gemini input validation or response generation fails.
 class GeminiServiceException implements Exception {
   const GeminiServiceException(this.message);
   final String message;

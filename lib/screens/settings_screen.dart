@@ -1,3 +1,11 @@
+/// Application configuration screen for BYOK AI credentials, public legal data
+/// endpoints, Material 3 theme selection, and local cache maintenance.
+///
+/// Responsibility: Synchronizes editable form controllers with async
+/// [settingsProvider] values, guards destructive SQLite cache clears behind an
+/// explicit confirmation dialog, and provides clear Snackbar feedback.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,7 +13,11 @@ import '../providers/app_providers.dart';
 import '../services/gemini_legal_service.dart';
 import '../services/sc_data_service.dart';
 
-// Managing BYOK Gemini 2.5 Flash credentials, public jurisprudence endpoints, theme mode, and offline SQLite cache.
+/// Configuration view for Gemini BYOK credentials, jurisprudence endpoints,
+/// appearance mode, and local SQLite archive management.
+///
+/// Keeps persistence concerns delegated to [settingsProvider] and
+/// [caseLibraryProvider] while managing form lifecycle cleanly in widget state.
 class SettingsScreen extends ConsumerStatefulWidget {
   const SettingsScreen({super.key});
 

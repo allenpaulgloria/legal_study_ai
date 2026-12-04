@@ -1,9 +1,16 @@
+/// Lightweight local key-value persistence for user configuration.
+///
+/// Responsibility: Stores and loads the BYOK Gemini API key, custom public
+/// jurisprudence endpoint URL, Material 3 [ThemeMode], and first-run seeding
+/// flag via `SharedPreferences` without exposing raw storage keys to screens.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'sc_data_service.dart';
 
-// Persisting BYOK Gemini API key, custom jurisprudence repository URL, and theme preferences locally.
+/// Immutable snapshot of user-configurable application settings.
 class AppSettings {
   const AppSettings({
     this.geminiApiKey = '',
@@ -34,6 +41,7 @@ class AppSettings {
   }
 }
 
+/// Wrapper around `SharedPreferences` handling typed settings persistence.
 class SettingsService {
   static const String _kApiKey = 'gemini_api_key';
   static const String _kEndpointUrl = 'jurisprudence_endpoint_url';

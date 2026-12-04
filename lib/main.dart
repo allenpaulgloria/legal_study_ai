@@ -1,3 +1,11 @@
+/// Application entry point and adaptive navigation shell for Legal Study AI PH.
+///
+/// Responsibility: Bootstraps the Flutter engine binding, attaches the root
+/// Riverpod [ProviderScope] for dependency injection, and renders a responsive
+/// Material 3 navigation frame (`NavigationBar` on phones, `NavigationRail` on
+/// wide screens) without coupling any persistence or API logic into the shell.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,12 +15,20 @@ import 'screens/settings_screen.dart';
 import 'screens/socratic_quiz_screen.dart';
 import 'theme/app_theme.dart';
 
+/// Initializes Flutter platform bindings and mounts the root [ProviderScope].
+///
+/// Calling [WidgetsFlutterBinding.ensureInitialized] ensures platform channels
+/// (`sqflite` and `shared_preferences`) are ready before any async providers
+/// hydrate local state.
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
   runApp(const ProviderScope(child: LegalStudyAiApp()));
 }
 
-// Root Material 3 shell supporting dynamic light/dark themes and responsive Android navigation.
+/// Top-level [MaterialApp] wrapper reacting to persisted user theme preferences.
+///
+/// Subscribes to [settingsProvider] so light, dark, and system theme switches
+/// propagate cleanly across all routes via Riverpod state management.
 class LegalStudyAiApp extends ConsumerWidget {
   const LegalStudyAiApp({super.key});
 
@@ -32,6 +48,11 @@ class LegalStudyAiApp extends ConsumerWidget {
   }
 }
 
+/// Adaptive top-level navigation container hosting the three primary study tabs.
+///
+/// Uses an [IndexedStack] to preserve each screen's widget state and scroll
+/// position across tab switches (Screen Lifecycle preservation) while switching
+/// dynamically between [NavigationBar] and [NavigationRail] at `760dp`.
 class AppShell extends ConsumerWidget {
   const AppShell({super.key});
 

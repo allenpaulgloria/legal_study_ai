@@ -1,3 +1,12 @@
+/// Detailed Supreme Court decision reader, grounded AI Digest synthesizer, and
+/// ALAC Bar Exam issue spotter screen.
+///
+/// Responsibility: Renders three focused study tabs (`Full Text`, `AI Digest`,
+/// and `ALAC Spotter`), handles client-side citation highlighting and
+/// hypothetical input validation, and coordinates async Gemini 2.5 Flash calls
+/// with local SQLite digest caching.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,7 +17,11 @@ import '../services/gemini_legal_service.dart';
 import '../theme/app_theme.dart';
 import 'socratic_quiz_screen.dart';
 
-// Providing citation-highlighted reading, strictly grounded Gemini 2.5 Flash digests, and ALAC Bar issue spotting for a decision.
+/// Tabbed study workspace for a single [LegalCase].
+///
+/// Maintains local screen state for reading typography, async AI loading flags,
+/// and form controllers ([TextEditingController] disposed on screen teardown),
+/// while persisting newly generated digests back into [caseLibraryProvider].
 class CaseDetailScreen extends ConsumerStatefulWidget {
   const CaseDetailScreen({super.key, required this.legalCase});
 

@@ -1,3 +1,11 @@
+/// Local SQLite persistence and offline hybrid search engine.
+///
+/// Responsibility: Owns database schema creation, versioned upgrades, automatic
+/// full-text capability negotiation (`FTS5` -> Android-native `FTS4` -> pure
+/// local hybrid fallback), and blended citation + BM25 + cosine-similarity
+/// ranking so legal research functions completely offline.
+library;
+
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -16,7 +24,11 @@ enum FtsEngine {
   final String label;
 }
 
-// Combining SQLite full-text search (FTS5 with automatic Android FTS4 fallback) and local conceptual vector similarity for offline legal study.
+/// Manages local SQLite persistence and offline hybrid search over [LegalCase]
+/// records.
+///
+/// Supports constructor injection of a custom [DatabaseFactory] and path so
+/// unit and widget tests execute against isolated in-memory SQLite databases.
 class HybridSearchService {
   HybridSearchService({
     this._dbFactory,
@@ -266,6 +278,10 @@ class HybridSearchService {
     'people',
   };
 
+  /// Returns the lazily initialized SQLite [Database] handle.
+  ///
+  /// Reuses the open connection across concurrent queries and reopens cleanly
+  /// if previously closed.
   Future<Database> get database async {
     if (_database != null && _database!.isOpen) {
       return _database!;

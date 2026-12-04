@@ -1,3 +1,11 @@
+/// Riverpod dependency injection graph and reactive state managers.
+///
+/// Responsibility: Connects UI screens to persistence, networking, and AI
+/// services through unidirectional state flow ([SettingsNotifier],
+/// [CaseLibraryNotifier], and [NavIndexNotifier]), ensuring clean Separation of
+/// Concerns and straightforward test overrides.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -7,11 +15,15 @@ import '../services/hybrid_search_service.dart';
 import '../services/sc_data_service.dart';
 import '../services/settings_service.dart';
 
-// Registering singleton services in Riverpod so screens stay lean and testable.
+/// Provides the local preferences wrapper for BYOK settings persistence.
 final settingsServiceProvider = Provider<SettingsService>(
   (ref) => SettingsService(),
 );
 
+/// Provides the SQLite hybrid search engine and closes its connection on dispose.
+///
+/// Registering [Ref.onDispose] ties the database lifecycle to the provider scope
+/// to prevent leaked file handles in tests or app teardown.
 final hybridSearchServiceProvider = Provider<HybridSearchService>(
   (ref) {
     final service = HybridSearchService();
@@ -22,10 +34,12 @@ final hybridSearchServiceProvider = Provider<HybridSearchService>(
   },
 );
 
+/// Provides the HTTP jurisprudence fetcher and multi-format parser.
 final scDataServiceProvider = Provider<ScDataService>(
   (ref) => ScDataService(),
 );
 
+/// Provides the Gemini 2.5 Flash grounded legal synthesis service.
 final geminiLegalServiceProvider = Provider<GeminiLegalService>(
   (ref) => GeminiLegalService(),
 );
@@ -146,10 +160,16 @@ class CaseLibraryState {
   }
 }
 
-// Coordinating SQLite FTS5/FTS4 hybrid search, initial landmark seeding, remote syncing, and cached digests with resilient error recovery.
+/// Reactive state controller coordinating local SQLite indexing, offline
+/// seeding, remote syncing, and metadata-filtered hybrid search.
+///
+/// Wraps all asynchronous storage and network calls in graceful error handling
+/// so UI screens always transition out of loading states and surface actionable
+/// recovery prompts instead of hanging.
 class CaseLibraryNotifier extends Notifier<CaseLibraryState> {
   @override
   CaseLibraryState build() {
+    // Deferring async DB bootstrap to a microtask so initial build stays synchronous.
     Future.microtask(_initializeLibrary);
     return const CaseLibraryState(isLoading: true);
   }

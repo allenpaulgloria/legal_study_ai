@@ -1,4 +1,11 @@
-// Modeling Philippine jurisprudence records, hybrid search hits, and Socratic recitation turns.
+/// Immutable domain models for Philippine jurisprudence, hybrid search results,
+/// and Socratic recitation sessions.
+///
+/// Responsibility: Defines the pure data layer with explicit SQLite map
+/// serialization ([LegalCase.toDbMap] / [LegalCase.fromDbMap]) and citator
+/// status normalization, enforcing Separation of Concerns between data schemas
+/// and UI widgets.
+library;
 
 /// Standard Philippine Bar exam subjects supported for filtering and syncing.
 class LegalSubjects {
@@ -130,6 +137,10 @@ class LegalCase {
     );
   }
 
+  /// Serializes this decision into a SQLite column map for local persistence.
+  ///
+  /// When [vectorJson] is supplied, the precomputed local semantic vector is
+  /// stored alongside structured metadata for offline cosine similarity search.
   Map<String, Object?> toDbMap({String? vectorJson}) {
     return {
       if (id != null) 'id': id,
@@ -150,6 +161,10 @@ class LegalCase {
     };
   }
 
+  /// Deserializes a SQLite row [map] into an immutable [LegalCase] instance.
+  ///
+  /// Supplies safe defaults for nullable or legacy columns to prevent runtime
+  /// cast exceptions during schema migrations.
   factory LegalCase.fromDbMap(Map<String, Object?> map) {
     return LegalCase(
       id: map['id'] as int?,

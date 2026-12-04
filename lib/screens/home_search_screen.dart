@@ -1,3 +1,10 @@
+/// Primary jurisprudence search, filtering, and synchronization screen.
+///
+/// Responsibility: Presents debounced hybrid search, subject/year/citator
+/// metadata filters, remote sync bottom sheets, and ranked decision cards while
+/// delegating all indexing and network execution to [caseLibraryProvider].
+library;
+
 import 'dart:async';
 
 import 'package:flutter/material.dart';
@@ -8,7 +15,11 @@ import '../providers/app_providers.dart';
 import '../theme/app_theme.dart';
 import 'case_detail_screen.dart';
 
-// Main jurisprudence search and sync hub backed by SQLite FTS5 + local vector hybrid retrieval.
+/// Main jurisprudence library and hybrid search view.
+///
+/// Manages ephemeral UI lifecycle resources (search [TextEditingController] and
+/// input debounce [Timer]) while observing [caseLibraryProvider] for reactive
+/// list updates, loading indicators, and error recovery states.
 class HomeSearchScreen extends ConsumerStatefulWidget {
   const HomeSearchScreen({super.key});
 

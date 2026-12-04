@@ -1,3 +1,10 @@
+/// Interactive Socratic recitation simulator screen.
+///
+/// Responsibility: Drives a live professor-student dialogue grounded in a
+/// selected decision or Bar subject via [SocraticRecitationSession], managing
+/// chat timeline state, auto-scrolling, and BYOK API-key guidance.
+library;
+
 import 'package:flutter/material.dart';
 import 'package:flutter_markdown/flutter_markdown.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -6,7 +13,12 @@ import '../models/legal_case.dart';
 import '../providers/app_providers.dart';
 import '../services/gemini_legal_service.dart';
 
-// Simulating a strict Philippine law school Socratic recitation grounded in synced Supreme Court rulings.
+/// Interactive Socratic recitation drill view supporting single-case or
+/// subject-wide sessions.
+///
+/// Can be opened either as a root tab or pushed directly from
+/// [CaseDetailScreen] with an [initialCase]. Properly disposes its input and
+/// scroll controllers during widget teardown.
 class SocraticQuizScreen extends ConsumerStatefulWidget {
   const SocraticQuizScreen({super.key, this.initialCase});
 
